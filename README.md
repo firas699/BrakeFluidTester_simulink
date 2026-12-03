@@ -1,251 +1,312 @@
-# Brake Fluid Tester – MATLAB/Simulink
+<div align="center">
 
-A MATLAB/Simulink simulation of a **brake fluid tester based on the boiling-point method**. The sample is heated in a closed measuring tube until the configured cutoff temperature is reached. The model calculates the resulting vapour pressure, converts the maximum measured pressure into a boiling point using a calibration curve, and assigns a fluid condition rating.
+# Brake Fluid Tester — MATLAB / Simulink
 
-The project provides two simulation paths:
+**Simulation of a boiling-point brake fluid tester:**
+heat a sample in a closed measuring tube, record the vapour pressure, and derive the boiling point and a fluid condition rating from it.
 
-- **MATLAB simulation:** runs the complete measurement, including cooling, measurement resolution and configurable pressure noise. No Simulink installation is required.
-- **Simulink simulation:** builds and runs a Simulink model for the heating phase, evaluates the pressure and compares the result with the MATLAB simulation.
+![MATLAB](https://img.shields.io/badge/MATLAB-script%20model-0076A8?logo=mathworks&logoColor=white)
+![Simulink](https://img.shields.io/badge/Simulink-optional-F28C28)
+![Toolboxes](https://img.shields.io/badge/toolboxes-none%20required-2EA44F)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
-## Contents
+</div>
 
-| File / folder | Description |
-|---|---|
-| [`run_demo.m`](run_demo.m) | Runs a complete measurement using MATLAB only, prints the evaluation and creates plots and PDF reports. |
-| [`run_simulink.m`](run_simulink.m) | Builds the Simulink model if necessary, runs the simulation, evaluates the result and compares it with the MATLAB simulation. |
-| [`simulink/build_model.m`](simulink/build_model.m) | Creates `BrakeFluidTester.slx` programmatically. The generated model is saved in the `simulink/` folder. |
-| [`src/defaultParams.m`](src/defaultParams.m) | Defines the default device, sample, cooling, time-step, resolution and noise parameters. |
-| [`src/boilingPoint.m`](src/boilingPoint.m) | Converts maximum pressure into boiling point using the piecewise-linear calibration curve. |
-| [`src/pressureForBoilingPoint.m`](src/pressureForBoilingPoint.m) | Inverts the calibration curve to generate a pressure endpoint for a sample with a specified boiling point. |
-| [`src/vapourPressure.m`](src/vapourPressure.m) | Calculates vapour pressure using the implemented Clausius–Clapeyron approximation. |
-| [`src/heaterRate.m`](src/heaterRate.m) | Calculates the heating rate and heater duty from the remaining temperature difference to the cutoff. |
-| [`src/simulateMeasurement.m`](src/simulateMeasurement.m) | Simulates heating and cooling in MATLAB and generates sampled, quantized measurement data. |
-| [`src/evaluateMeasurement.m`](src/evaluateMeasurement.m) | Determines measurement extrema, maximum pressure, boiling point, display value and rating. |
-| [`src/displayValue.m`](src/displayValue.m) | Converts the calculated boiling point to the integer display value by truncating decimal places. |
-| [`src/rateFluid.m`](src/rateFluid.m), [`src/ratingCode.m`](src/ratingCode.m) | Assigns the fluid rating and its numeric code. |
-| [`src/plotMeasurement.m`](src/plotMeasurement.m) | Creates the pressure-versus-temperature and temperature/pressure-versus-time plots and exports them as PDF files. |
-| [`tests/run_tests.m`](tests/run_tests.m) | Runs automated checks for the calibration curve, rating, pressure model, heater control, evaluation and simulation. |
-| [`docs/`](docs/) | Contains the Simulink block diagram and example measurement plots used below. |
-| [`LICENSE`](LICENSE) | MIT License. |
+---
+
+## Table of contents
+
+1. [Overview](#overview)
+2. [Quick start](#quick-start)
+3. [Example result](#example-result)
+4. [Measurement principle](#measurement-principle)
+5. [Calibration curve and rating](#calibration-curve-and-rating)
+6. [Physical and mathematical model](#physical-and-mathematical-model)
+7. [MATLAB measurement model](#matlab-measurement-model)
+8. [Simulink model](#simulink-model)
+9. [Parameters](#parameters)
+10. [Project structure](#project-structure)
+11. [Tests](#tests)
+12. [Requirements](#requirements)
+13. [Assumptions and limitations](#assumptions-and-limitations)
+14. [License](#license)
+
+---
+
+## Overview
+
+Brake fluid absorbs water over time, which lowers its boiling point and can lead to vapour bubbles in the brake system under heavy load. Boiling-point testers therefore heat a small sample in a closed measuring tube and evaluate the pressure that builds up.
+
+This project simulates that procedure:
+
+1. The sample is heated until the configured **cut-off temperature** (default 200 °C).
+2. The **maximum vapour pressure** is determined.
+3. A **calibration curve** converts it into a **boiling point**.
+4. The boiling point is assigned a **rating**: *very good*, *good* or *replace*.
+
+Two simulation paths are provided and cross-checked against each other:
+
+| | MATLAB simulation (`run_demo`) | Simulink simulation (`run_simulink`) |
+|---|---|---|
+| Scope | Heating **and** cooling | Heating phase until the cut-off |
+| Sampling, resolution | 0.32 s raster, 1 °C, 0.01 bar | Result resampled to the same raster and resolution |
+| Pressure noise | Configurable, deterministic | None |
+| Simulink required | No | Yes |
+| Output | Printout, two figures, PDF export | Printout, figures, PDF export, consistency check against the MATLAB model |
+
+## Quick start
+
+Run all commands from the project folder `Simulink_MATLAB`. The scripts add `src/` to the MATLAB path themselves.
+
+```matlab
+cd Simulink_MATLAB
+
+run_demo          % MATLAB-only simulation + plots (no Simulink needed)
+run_simulink      % builds the Simulink model, simulates, evaluates, cross-checks
+
+cd tests, run_tests, cd ..    % automated checks
+```
+
+Figures are displayed and exported as vector PDFs (A4 landscape) to `ausgabe/`:
+`Messung_<yyyy-mm-dd_HHMM>_Druck-Temperatur.pdf` and `Messung_<yyyy-mm-dd_HHMM>_Zeitverlauf.pdf`.
+
+## Example result
+
+Both figures come from `run_demo` with a simulated fluid of **166 °C** and the default cut-off of 200 °C. The maximum pressure is **1.27 bar**, the displayed boiling point **166 °C**, and the rating **"Wechsel"** (replace).
+
+<p align="center">
+  <img src="docs/Messung_Druck-Temperatur.jpg" alt="Pressure over temperature during the heating phase" width="85%">
+</p>
+<p align="center"><sub><b>Pressure over temperature</b> (heating phase). The exponential rise follows the Clausius–Clapeyron relation. The staircase comes from the 1 °C / 0.01 bar resolution, the small ripple at low pressure from the simulated sensor noise.</sub></p>
+
+<p align="center">
+  <img src="docs/Messung_Zeitverlauf.jpg" alt="Temperature and pressure over time" width="85%">
+</p>
+<p align="center"><sub><b>Temperature and pressure over time.</b> The temperature curve flattens as the heater throttles towards the cut-off (≈ 150 s in this run). After the cut-off the fan cools the tube and the pressure falls; recording ends below 140 °C.</sub></p>
+
+The report header in both figures lists minimum/maximum pressure and temperature, boiling point, rating and the deltas (pressure, temperature, ΔT/Δp). Labels in the generated figures are German (*Druck*, *Siedetemperatur*, *Bewertung*, …). The values shown are example data and depend on the chosen parameters.
 
 ## Measurement principle
 
-The simulated measurement follows these steps:
+```mermaid
+flowchart LR
+    A[Heat sample<br/>to cut-off] --> B[Vapour pressure<br/>builds up in closed tube]
+    B --> C[Maximum pressure<br/>p_max]
+    C --> D[Calibration curve<br/>p_max → boiling point]
+    D --> E[Result correction<br/>limit 0 … 260 °C]
+    E --> F[Display value<br/>whole °C, truncated]
+    F --> G[Rating<br/>very good / good / replace]
+```
 
-1. The sample starts at the configured initial temperature.
-2. The heater controller reduces the heating rate as the sample approaches the cutoff temperature.
-3. The vapour pressure in the closed measuring tube is calculated from the sample temperature.
-4. At the cutoff temperature, the heating phase ends.
-5. The maximum pressure from the heating phase and from cooling while the temperature is at least 150 °C is used for the evaluation.
-6. This pressure is converted into a boiling point using the calibration curve.
-7. The displayed whole-degree boiling point is assigned a condition rating.
+1. The sample starts at the initial temperature.
+2. The heater controller reduces the heating rate as the sample approaches the cut-off.
+3. The vapour pressure in the closed tube is calculated from the sample temperature.
+4. At the cut-off temperature the heating phase ends.
+5. The maximum pressure over the heating phase **and** the cooling phase while the temperature is still ≥ 150 °C is used for the evaluation.
+6. The pressure is converted into a boiling point via the calibration curve.
+7. The displayed whole-degree value is rated.
 
-In the MATLAB simulation, the sample is then cooled down and the measurement continues until the configured lower temperature limit is reached. The Simulink model currently stops when the cutoff temperature is reached; its run script evaluates the logged heating data.
+The more water the fluid contains, the higher the vapour pressure at a given temperature. The pressure at the cut-off therefore carries the information about the boiling point of the sample.
 
-## Pressure-to-boiling-point calibration
+## Calibration curve and rating
 
-The calibration curve is defined in `src/boilingPoint.m`. It uses the following pressure and boiling-point pairs:
+The curve in `src/boilingPoint.m` is piecewise linear through six support points:
 
-| Maximum pressure [bar] | 0.75 | 0.90 | 1.20 | 1.50 | 2.00 | 3.00 |
+| Max. pressure [bar] | 0.75 | 0.90 | 1.20 | 1.50 | 2.00 | 3.00 |
 |---|---:|---:|---:|---:|---:|---:|
-| Boiling point [°C] | 260 | 200 | 170 | 155 | 130 | 100 |
+| Boiling point [°C]  | 260 | 200 | 170 | 155 | 130 | 100 |
 
-Values between these points are calculated by linear interpolation. Above 3.00 bar, the last line segment is extended. The result is limited to 0–260 °C. If the pressure is zero or negative, there is no result (`NaN`). Results at the upper limit are displayed as `>= 260`.
+<p align="center">
+  <img src="docs/kennlinie_bewertung.png" alt="Calibration curve: pressure to boiling point with rating zones" width="80%">
+</p>
 
-### Fluid rating
+- Values between the support points are interpolated **linearly**; above 3.00 bar the last segment (2 → 3 bar) is **extended**.
+- **Result correction** `resultCorr` (default 200 = neutral) shifts the result: `bp = bp_curve + resultCorr − 200` (210 → +10 °C).
+- The result is **limited to 0 … 260 °C**. At the upper limit the display reads `>= 260`.
+- Without pressure build-up (`p_max ≤ 0`) there is **no result** (`NaN`, displayed as `-`).
+- The display value is the boiling point **truncated to whole degrees** (`1.75 bar → 142.5 °C → 142`). Floating-point noise is rounded away first, so 1.0 bar gives exactly 190 °C.
 
-The rating is based on the displayed whole-degree value. Decimal places are removed before the rating is assigned.
+### Rating
+
+The rating is based on the **displayed** whole-degree value.
 
 | Displayed boiling point | Rating | Code |
 |---|---|---:|
-| ≥ 250 °C | Very good | 1 |
-| 170–249 °C | Good | 2 |
-| Below 170 °C | Replace | 3 |
-| No valid result | No rating (`-`) | 0 |
+| ≥ 250 °C | very good (*sehr gut*) | 1 |
+| 170 – 249 °C | good (*gut*) | 2 |
+| < 170 °C | replace (*Wechsel*) | 3 |
+| no valid result | no rating (`-`) | 0 |
 
-The rating limits are implemented once in `src/ratingCode.m` and are also used by the Simulink evaluation block.
-
-## Model description
-
-### MATLAB measurement model
-
-`simulateMeasurement.m` uses a fixed calculation step and records values on the configured measurement time grid. It models:
-
-- **Heating:** `heaterRate.m` selects a duty value according to the difference between the current temperature and the cutoff. The heating rate is `max(0.45, 2.6 * duty)` °C/s. The heater state is represented by a 0.4 s switching cycle.
-- **Temperature:** the temperature is increased during heating until the cutoff is reached.
-- **Vapour pressure:** `vapourPressure.m` calculates the pressure at each temperature step.
-- **Measurement sampling:** temperature and pressure are quantized to the configured resolutions. The cutoff point is recorded even if it falls between regular sample times.
-- **Pressure noise:** an optional deterministic noise value is added to the pressure. A dedicated Park–Miller generator is used, so the global MATLAB random-number state is not changed.
-- **Cooling:** after the cutoff, the sample cools according to the configured constant and temperature-dependent cooling terms. The simulation ends when the temperature falls below `stopBelow`.
-
-### Simulink model
-
-`simulink/build_model.m` creates the model `BrakeFluidTester.slx` from MATLAB code. Its main blocks are:
-
-| Block | Function |
-|---|---|
-| **Abschaltpunkt** | Supplies the cutoff temperature from the MATLAB base workspace. |
-| **Heizungsregler** | Calls `heaterRate` and calculates the heating rate. |
-| **Temperatur** | Integrates the heating rate from the configured start temperature. |
-| **pEnd** | Supplies the pressure corresponding to the simulated sample's boiling point. |
-| **Dampfdruck** | Calls `vapourPressure` to calculate pressure from temperature. |
-| **Ergebniskorrektur** | Supplies the result correction used during evaluation. |
-| **Auswertung** | Tracks the maximum pressure and calculates boiling point and rating code. |
-| **Messende / Stop** | Stops the simulation when the temperature reaches or exceeds the cutoff. |
-| **Verlauf** | Scope for temperature and pressure. |
-| **To Workspace blocks** | Log temperature, pressure, maximum pressure, boiling point and rating. |
-
-![BrakeFluidTester Simulink block diagram](docs/scope.png)
-
-The generated model uses a fixed-step **ode1 (explicit Euler)** solver with a 0.05 s step. Its stop time is set to 1200 s, but the Stop Simulation block ends the run when the cutoff is reached.
+170 °C corresponds exactly to 1.2 bar on the curve. The thresholds are implemented once in `src/ratingCode.m` and used by both the MATLAB code and the Simulink evaluation block.
 
 ## Physical and mathematical model
 
-### Vapour pressure
+### Vapour pressure — `vapourPressure.m`
 
-The function `src/vapourPressure.m` calculates pressure with a simplified Clausius–Clapeyron equation:
-
-$$
-\ln\left(\frac{p}{p_{\mathrm{end}}}\right)
-= B\left(\frac{1}{T_{\mathrm{cutoff,K}}}-\frac{1}{T_K}\right)
-$$
-
-or, equivalently,
+The pressure follows a simplified Clausius–Clapeyron relation anchored at the cut-off temperature:
 
 $$
-p = p_{\mathrm{end}} \cdot \exp\left(
-B\left(\frac{1}{T_{\mathrm{cutoff,K}}}-\frac{1}{T_K}\right)
-\right)
+\ln\!\left(\frac{p}{p_\mathrm{end}}\right) = B\left(\frac{1}{T_\mathrm{cutoff,K}} - \frac{1}{T_\mathrm{K}}\right)
+\qquad\Longleftrightarrow\qquad
+p = p_\mathrm{end}\cdot\exp\!\left[B\left(\frac{1}{T_\mathrm{cutoff,K}} - \frac{1}{T_\mathrm{K}}\right)\right]
 $$
 
-In this equation, `p` is the calculated pressure in bar and `pEnd` is the pressure at the cutoff temperature. The temperatures are converted from °C to Kelvin. The model uses `B = 4900 K`. At the cutoff temperature, the calculated pressure equals `pEnd`.
+- `p` in bar, temperatures converted from °C to Kelvin.
+- `p_end` is the pressure at the cut-off; at the cut-off the model returns exactly `p = p_end`.
+- `B = ΔH_vap / R = 4900 K` ≈ 41 kJ/mol, the enthalpy of vaporisation of water, which dominates the pressure of water-containing brake fluid.
+- The pressure is treated as gauge pressure; the expansion of residual air in the tube is not modelled.
 
-This is a simplified model: it treats the calculated pressure as gauge pressure relative to the ambient environment. It does not model the expansion of air remaining in the measuring tube.
+### Simulated sample — `pressureForBoilingPoint.m`
 
-### Heating and cooling
+To simulate a fluid with a given "true" boiling point, the calibration curve is inverted: `p_end = pressureForBoilingPoint(bp)` (e.g. 170 °C → 1.2 bar). Values ≥ 260 °C map to 0.75 bar; below 100 °C the last segment is extended consistently with `boilingPoint.m`.
 
-The function `heaterRate.m` selects a heating duty from the difference between the cutoff temperature and the current temperature. The implemented duty levels are:
+### Heater controller — `heaterRate.m`
 
-| Temperature difference to cutoff | Duty |
-|---|---:|
-| Greater than 80 °C | 6/7 |
-| Greater than 50 °C | 0.5 |
-| Greater than 30 °C | 1/3 |
-| Greater than 10 °C | 0.2 |
-| Greater than 5 °C | 0.11 |
-| 5 °C or less | 0.05 |
+The heating duty depends on the distance to the cut-off; the rate is `max(0.45, 2.6 · duty)` °C/s (the lower bound represents residual heat).
 
-The heating rate is calculated as `max(0.45, 2.6 * duty)` °C/s. The MATLAB simulation models cooling after the cutoff with:
+| Distance to cut-off | Duty | Heating rate |
+|---|---:|---:|
+| > 80 °C | 6/7 | 2.23 °C/s |
+| > 50 °C | 0.5 | 1.30 °C/s |
+| > 30 °C | 1/3 | 0.87 °C/s |
+| > 10 °C | 0.2 | 0.52 °C/s |
+| > 5 °C | 0.11 | 0.45 °C/s |
+| ≤ 5 °C | 0.05 | 0.45 °C/s |
+
+The same function is used by the MATLAB simulation and the Simulink model.
+
+### Cooling (MATLAB model only)
+
+After the cut-off the heater is off and a fan cools the tube:
 
 $$
-\frac{dT}{dt}
-= -\left(\text{coolOffset} + \text{coolSlope} \cdot (T - T_{\text{ambient}})\right)
+\frac{dT}{dt} = -\bigl(\mathrm{coolOffset} + \mathrm{coolSlope}\cdot(T - T_\mathrm{ambient})\bigr)
 $$
 
-Here, `T` is the current temperature, `T_ambient` is the ambient temperature, `coolOffset` is the constant cooling-rate component, and `coolSlope` determines how the cooling rate changes with the temperature difference to ambient. The minus sign indicates that the temperature decreases during cooling.
+`coolOffset` is the constant cooling-rate component, `coolSlope` scales the cooling with the temperature difference to ambient.
 
-The cooling phase is part of `simulateMeasurement.m`; it is not included in the generated Simulink model at present.
+## MATLAB measurement model
+
+`simulateMeasurement.m` advances the measurement with a fixed step and records values on the device raster:
+
+- **Heating:** rate from `heaterRate.m`; the heater state is represented by a 0.4 s switching cycle.
+- **Integration:** explicit Euler, `dt = 0.05 s`.
+- **Pressure:** `vapourPressure.m` at every step.
+- **Sampling and resolution:** values are recorded every `sampleTime = 0.32 s`, temperature truncated to 1 °C, pressure to 0.01 bar. The initial value (t = 0) and the value at the moment the cut-off is reached are always recorded, even between raster points.
+- **Noise:** optional uniformly distributed pressure noise from a built-in Park–Miller generator. Results are reproducible for a given `seed`, independent of the platform, and the global MATLAB random number state is not touched.
+- **Cooling:** after the cut-off until the temperature falls below `stopBelow`.
+
+`evaluateMeasurement.m` then returns minimum/maximum values, spans (`dp`, `dT`, `dTdp` = ΔT/Δp), the maximum pressure (see [principle](#measurement-principle), step 5), boiling point, display value and text, rating, end of the heating phase (`iMax`) and total duration.
+
+## Simulink model
+
+`simulink/build_model.m` generates `simulink/BrakeFluidTester.slx` from script. `run_simulink.m` rebuilds it automatically when the model is missing or older than `build_model.m`; no pre-built `.slx` is required.
+
+<p align="center">
+  <img src="docs/scope.png" alt="BrakeFluidTester Simulink block diagram" width="100%">
+</p>
+
+| Block (name in model) | Type | Function |
+|---|---|---|
+| `Abschaltpunkt` (cut-off) | Constant | Cut-off temperature from the base workspace (`cutoff`) |
+| `pEnd` | Constant | Pressure at the cut-off for the simulated sample |
+| `Ergebniskorrektur` (result correction) | Constant | `resultCorr` for the evaluation |
+| `Heizungsregler` (heater controller) | MATLAB Function | Calls `heaterRate` |
+| `Temperatur` (temperature) | Integrator | Integrates the heating rate from `startTemp` |
+| `Dampfdruck` (vapour pressure) | MATLAB Function | Calls `vapourPressure` |
+| `Auswertung` (evaluation) | MATLAB Function | Tracks maximum pressure → boiling point → rating code |
+| `Messende` + `Stop` | Relational Operator + Stop Simulation | Stops when the temperature reaches or exceeds the cut-off |
+| `Verlauf` (history) | Scope | Temperature and pressure |
+| `T_log`, `p_log`, `pMax_log`, `bp_log`, `rating_log` | To Workspace | Log signals for evaluation |
+
+**Solver:** fixed-step `ode1` (explicit Euler), 0.05 s, the same discretisation as the MATLAB model. The heating rate is piecewise constant, so a higher-order solver gains nothing. The stop time of 1200 s is a safety limit; the `Stop` block normally ends the run at the cut-off.
+
+**Consistency check.** `run_simulink` resamples the logged data to 0.32 s / 1 °C / 0.01 bar, evaluates it with `evaluateMeasurement`, and compares heating time (tolerance 0.5 s) and displayed boiling point with the MATLAB simulation **without noise**. It reports agreement or raises a warning.
 
 ## Parameters
 
-The default values are defined in `src/defaultParams.m`. The two run scripts change the sample boiling point for their example runs; the cutoff and result correction remain at 200 °C and 200, respectively.
+All defaults are defined in `src/defaultParams.m` and can be overridden in a script:
 
-| Parameter | Default value | Meaning |
-|---|---:|---|
-| `cutoff` | 200 °C | Heating cutoff temperature. |
-| `resultCorr` | 200 | Neutral result correction; 210 adds 10 °C to the calculated result before limiting and display conversion. |
-| `fluidBoilingPoint` | 185 °C | Boiling point assigned to the simulated sample. |
-| `startTemp` | 22 °C | Initial sample temperature. |
-| `ambient` | 22 °C | Ambient temperature used by the cooling model. |
-| `coolOffset` | 0.6 °C/s | Constant cooling-rate component. |
-| `coolSlope` | 0.012 1/s | Temperature-dependent cooling-rate component. |
-| `dt` | 0.05 s | Internal MATLAB simulation step. |
-| `sampleTime` | 0.32 s | Measurement sampling interval. |
-| `stopBelow` | 140 °C | Cooling termination threshold. |
-| `tempResolution` | 1 °C | Temperature measurement resolution. |
-| `pressureResolution` | 0.01 bar | Pressure measurement resolution. |
-| `noise` | 0.006 bar | Pressure noise peak-to-peak setting. |
-| `seed` | 7 | Seed for the deterministic Park–Miller noise generator. |
+```matlab
+p = defaultParams();
+p.fluidBoilingPoint = 160;
+m = simulateMeasurement(p);
+r = evaluateMeasurement(m, p.resultCorr);
+```
 
-The calibration curve is defined for a device cutoff of 200 °C. The code comments in `defaultParams.m` warn that changing `cutoff` keeps the simulation internally consistent, but the existing calibration curve is physically valid only for the device with the 200 °C cutoff.
+| Group | Parameter | Default | Meaning |
+|---|---|---:|---|
+| Device | `cutoff` | 200 °C | Heating cut-off temperature |
+| | `resultCorr` | 200 | Neutral result correction; 210 adds 10 °C before limiting and display conversion |
+| Sample | `fluidBoilingPoint` | 185 °C | Boiling point of the simulated sample |
+| | `startTemp` | 22 °C | Initial sample temperature |
+| | `ambient` | 22 °C | Ambient temperature for the cooling model |
+| Cooling | `coolOffset` | 0.6 °C/s | Constant cooling-rate component |
+| | `coolSlope` | 0.012 1/s | Temperature-dependent component |
+| Time | `dt` | 0.05 s | Internal calculation step |
+| | `sampleTime` | 0.32 s | Measurement sampling interval |
+| | `stopBelow` | 140 °C | Cooling termination threshold |
+| Resolution | `tempResolution` | 1 °C | Temperature resolution |
+| | `pressureResolution` | 0.01 bar | Pressure resolution |
+| Noise | `noise` | 0.006 bar | Peak-to-peak pressure noise |
+| | `seed` | 7 | Seed of the Park–Miller generator |
 
-## Simulation examples
+The run scripts only change the sample: `run_demo.m` uses a 166 °C fluid, `run_simulink.m` a 185 °C fluid; cut-off and result correction stay at 200.
 
-The following figures are example outputs stored in `docs/`. They illustrate the generated measurement plots; their displayed values are example data, not fixed outputs guaranteed for every parameter configuration.
+> **Calibration note.** The calibration curve is valid for a device cut-off of **200 °C**. If `cutoff` is changed, the simulation stays internally consistent, but the curve is physically valid only for a device with that cut-off.
 
-### Pressure versus temperature
+## Project structure
 
-![Example measurement: pressure over temperature during heating](docs/Messung_Druck-Temperatur.jpg)
+```
+Simulink_MATLAB/
+├── run_demo.m                      MATLAB-only measurement, evaluation, plots, PDF export
+├── run_simulink.m                  Simulink measurement with cross-check against MATLAB
+├── src/
+│   ├── defaultParams.m             Device, sample, cooling, time, resolution and noise parameters
+│   ├── boilingPoint.m              Calibration curve: pressure → boiling point
+│   ├── pressureForBoilingPoint.m   Inverse curve: boiling point → end pressure of the sample
+│   ├── vapourPressure.m            Clausius–Clapeyron vapour pressure
+│   ├── heaterRate.m                Heater duty and heating rate
+│   ├── simulateMeasurement.m       Heating + cooling, sampled and quantised data
+│   ├── evaluateMeasurement.m       Extrema, maximum pressure, boiling point, rating
+│   ├── displayValue.m              Whole-degree display value (truncated)
+│   ├── ratingCode.m                Rating thresholds (single source)
+│   ├── rateFluid.m                 Rating code and text
+│   └── plotMeasurement.m           Pressure/temperature and time plots, PDF export
+├── simulink/
+│   └── build_model.m               Generates BrakeFluidTester.slx
+├── tests/
+│   └── run_tests.m                 Automated checks
+├── docs/                           Block diagram, calibration curve, example plots
+└── LICENSE                         MIT
+```
 
-### Temperature and pressure over time
+## Tests
 
-![Example measurement: temperature and pressure over time](docs/Messung_Zeitverlauf.jpg)
+`tests/run_tests.m` needs no toolbox and raises an error if any check fails. Run it from `tests/` (`cd tests, run_tests`) or, with `tests` on the path, from the project root. It checks:
 
-The plot function also includes minimum and maximum pressure, minimum and maximum temperature, the calculated boiling point, the rating, and the corresponding deltas in its report header.
+- **Calibration curve:** reference values, exact support points, monotonic decrease, 0 … 260 °C limits, result correction, no-pressure case
+- **Inverse curve:** round trip over a range of boiling points
+- **Rating:** all thresholds; `ratingCode` (Simulink) agrees with `rateFluid` (MATLAB)
+- **Vapour pressure:** `p = p_end` at the cut-off, strictly increasing, negligible at room temperature, `ln p` linear in `1/T`
+- **Heater controller:** non-increasing rate with a minimum of 0.45 °C/s
+- **Evaluation:** fixed data series including cooling-phase handling and result correction
+- **Simulation:** cut-off reached exactly for 150 … 260 °C, time raster, plausible heating time, cooling only after the cut-off, repeatability for equal seeds, monotonic noise-free rise
+- **End-to-end:** fluids from 140 to 255 °C must be displayed within −1 … +6 °C of the true value (limited by the 0.01 bar resolution in the steep part of the curve) with the matching rating
 
 ## Requirements
 
-- MATLAB.
-- Simulink is required only for `run_simulink.m` and for generating/running the Simulink model.
-- No additional MATLAB toolboxes are explicitly required by the functions in this project.
-- `plotMeasurement.m` uses `exportgraphics` when available and falls back to `print` for PDF export.
+- **MATLAB** (developed with R2026b). `plotMeasurement.m` uses `exportgraphics` when available and falls back to `print` for PDF export.
+- **Simulink** — only for `run_simulink`; the script stops with an explanatory error if it is not installed.
+- No additional toolboxes.
 
-## Usage
+## Assumptions and limitations
 
-Run the commands from the project root folder (`Simulink_MATLAB`). The scripts add the `src/` folder to the MATLAB path themselves.
-
-### Option 1: MATLAB simulation (no Simulink required)
-
-```matlab
-run_demo
-```
-
-`run_demo.m` starts with the default parameters and uses these example values:
-
-```matlab
-p.fluidBoilingPoint = 166;
-p.cutoff            = 200;
-p.resultCorr        = 200;
-```
-
-It simulates heating and cooling, evaluates the measurement, prints a summary and creates two figures. The figures are also exported as PDF files into the `ausgabe/` folder.
-
-### Option 2: Simulink simulation
-
-```matlab
-run_simulink
-```
-
-The script:
-
-1. Checks whether Simulink is installed.
-2. Loads the default parameters and applies its example values (`fluidBoilingPoint = 185 °C`, `cutoff = 200 °C`, `resultCorr = 200`).
-3. Builds `simulink/BrakeFluidTester.slx` if the model is missing or older than `build_model.m`.
-4. Runs the model and reads the logged signals.
-5. Evaluates the sampled data and compares the heating duration and displayed result with a MATLAB simulation without pressure noise.
-6. Creates the measurement plots and PDF reports in `ausgabe/`.
-
-The Simulink model is generated by the script; a pre-built `.slx` file is not required in the project archive.
-
-### Option 3: Run the automated tests
-
-From the project root:
-
-```matlab
-addpath('src');
-addpath('tests');
-run_tests
-```
-
-Alternatively, change to the `tests/` folder and run `run_tests` there. The test suite checks the calibration points and interpolation, the inverse calibration, rating limits, pressure calculation, heating-rate calculation, measurement evaluation, simulation timing, repeatability and example sample results.
-
-## Known model assumptions and limitations
-
-- **Simplified pressure model:** Uses a fixed constant (`B = 4900 K`) and the Clausius–Clapeyron equation. Air in the measuring tube is not considered.
-- **Calibration:** The pressure-to-boiling-point curve is based on a 200 °C cutoff and is not automatically updated.
-- **Simplified heating model:** Heating is simulated using discrete power levels, not detailed physical thermal behavior.
-- **Simulation differences:** MATLAB includes cooling, while Simulink stops at the heating cutoff. Measurement noise and quantization are handled differently in both models.
-- **No certification:** Simulation results do not prove measurement accuracy or compliance with standards.
+- **Simplified pressure model:** a single constant `B = 4900 K` (water-dominated); gauge pressure, air in the tube is not considered.
+- **Calibration:** the curve belongs to a 200 °C cut-off and is not adapted automatically.
+- **Simplified thermal behaviour:** discrete heating levels and a phenomenological cooling law, no detailed heat-transfer model.
+- **Model differences:** the MATLAB model includes cooling and noise; the Simulink model stops at the cut-off and has no noise.
+- **No certification:** results do not demonstrate measurement accuracy or compliance with any standard.
 
 ## License
 
